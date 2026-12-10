@@ -1,12 +1,15 @@
 // ============================================================================
 // NAMA FILE: VotingMenu.jsx
-// DESKRIPSI: Modul Rekapan, Pendataan, dan Voting Terintegrasi Realtime
+// DESKRIPSI: Modul Rekapan, Pendataan, Sumbangan, dan Voting Terintegrasi Realtime
 // ARSITEKTUR: Enterprise React Component dengan Realtime Database & Audit Log
 // SPESIFIKASI DUKUNGAN:
 // - Multi-opsi (Checkbox) vs Single-opsi (Radio Button)
 // - Mode Input Akumulasi Berulang (Terhitung Kuantitas)
 // - Mode Perbarui Data (Overwrite Suara Lama)
 // - Mode Kunci Mati (Strict Single Submission)
+// - Mode Sumbangan / Nominal (Rupiah, Status Setoran & Catatan)
+// - Sub-Menu Rekap Lengkap (KPI Ringkasan, Rekap per Opsi, Tabel Master SDM)
+// - Laporan Lengkap: Cetak PDF Resmi Rekap, Export CSV Rekap & Generator WA Rekap
 // - Admin Live Control Panel & Override System (Dengan Flag Audit Trail)
 // - Ekspor Laporan PDF Kustom & Ekspor CSV Data Mentah
 // - Matriks Silang Opsi vs SDM (Cross-Tabulation Matrix)
@@ -28,6 +31,7 @@ const TABS = {
   BELUM_MENGISI: 'belum',
   FORM_INPUT: 'beri_suara',
   MATRIKS: 'matriks',
+  REKAP: 'rekap',
   AUDIT_TRAIL: 'audit'
 };
 
@@ -60,6 +64,21 @@ const calculatePercentage = (count, total) => {
 };
 
 /**
+ * Memformat angka menjadi format mata uang Rupiah Indonesia
+ * @param {number|string} amount - Nominal angka
+ * @returns {string} String Rupiah terformat (contoh: Rp 50.000)
+ */
+const formatRupiah = (amount) => {
+  const num = Number(amount) || 0;
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0
+  }).format(num);
+};
+
+/**
  * Memformat string timestamp ISO menjadi format tanggal & waktu Indonesia
  * @param {string|number} isoString - String ISO atau timestamp millisecond
  * @returns {string} String waktu terformat
@@ -88,12 +107,15 @@ const formatIndonesianDateTime = (isoString) => {
  * @returns {string} Text CSV terformat
  */
 const generateCSVContent = (activeVote, votesArray) => {
-  let csv = 'No,Nama SDM,Pilihan Opsi,Waktu Pengisian,Status Override Admin\n';
+  let csv = 'No,Nama SDM,Pilihan Opsi,Nominal (Rp),Status,Catatan,Waktu Pengisian,Status Override Admin\n';
   votesArray.forEach((vote, idx) => {
     const optionsStr = vote.options ? `"${vote.options.join('; ')}"` : '""';
+    const nominalVal = Number(vote.nominal) || 0;
+    const statusStr = vote.paymentStatus ? `"${vote.paymentStatus}"` : '"Tercatat"';
+    const noteStr = vote.note ? `"${String(vote.note).replace(/"/g, '""')}"` : '""';
     const timeStr = vote.votedAt ? `"${formatIndonesianDateTime(vote.votedAt)}"` : '""';
     const overrideStr = vote.isAdminOverride ? 'Ya (Admin)' : 'Tidak (Mandiri)';
-    csv += `${idx + 1},"${vote.name}",${optionsStr},${timeStr},"${overrideStr}"\n`;
+    csv += `${idx + 1},"${vote.name}",${optionsStr},${nominalVal},${statusStr},${noteStr},${timeStr},"${overrideStr}"\n`;
   });
   return csv;
 };
@@ -112,6 +134,53 @@ const generateWhatsAppReminder = (voteTitle, unvotedList) => {
     `Daftar SDM yang belum memberikan respon (${unvotedList.length} Orang):\n` +
     `${names}\n\n` +
     `Silakan klik link akses yang telah dibagikan. Terima kasih atas kerja samanya!`;
+};
+
+/**
+ * Membuat draf laporan lengkap WhatsApp untuk Sub-Menu Rekap (Sumbangan / Pendataan)
+ * @param {string} voteTitle - Judul agenda
+ * @param {Array} recapRows - Data rekapitulasi per SDM
+ * @param {number} grandTotalNominal - Total nominal terkumpul
+ * @param {number} respondedCount - Jumlah SDM yang sudah mengisi
+ * @param {number} totalTarget - Total SDM target
+ * @returns {string} Text laporan WA terformat
+ */
+const generateWhatsAppRekapReport = (voteTitle, recapRows, grandTotalNominal, respondedCount, totalTarget) => {
+  const tgl = new Date().toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric'
+  });
+
+  const sudahList = recapRows.filter(r => r.hasResponded);
+  const belumList = recapRows.filter(r => !r.hasResponded);
+
+  const sudahLines = sudahList.length > 0
+    ? sudahList.map((r, idx) => {
+        const optText = r.optionsList.join(', ');
+        const nomText = r.totalNominal > 0 ? ` — *${formatRupiah(r.totalNominal)}*` : '';
+        const statusText = r.paymentStatus && r.paymentStatus !== 'Tercatat' ? ` [${r.paymentStatus}]` : '';
+        const noteText = r.notes ? ` (${r.notes})` : '';
+        return `${idx + 1}. ${r.name} (${optText})${nomText}${statusText}${noteText}`;
+      }).join('\n')
+    : '- Belum ada data masuk -';
+
+  const belumLines = belumList.length > 0
+    ? `\n\n⏳ *Belum Mengisi / Setor (${belumList.length} SDM):*\n` +
+      belumList.map((r, idx) => `${idx + 1}. ${r.name}`).join('\n')
+    : '\n\n✅ *Seluruh SDM (100%) telah berpartisipasi!*';
+
+  return `*LAPORAN REKAPITULASI DATA & SUMBANGAN*\n` +
+    `📌 *${voteTitle.toUpperCase()}*\n` +
+    `🗓️ Update: ${tgl}\n\n` +
+    `📊 *RINGKASAN:*\n` +
+    `• Partisipasi: *${respondedCount} / ${totalTarget} SDM*\n` +
+    (grandTotalNominal > 0 ? `• Total Terkumpul: *${formatRupiah(grandTotalNominal)}*\n` : '') +
+    `\n✅ *DAFTAR SUDAH MENGISI / SETOR (${sudahList.length} SDM):*\n` +
+    `${sudahLines}` +
+    `${belumLines}\n\n` +
+    `_Terima kasih atas partisipasi dan kebersamaannya._`;
 };
 
 // ============================================================================
@@ -176,10 +245,15 @@ const VotingHeaderBanner = ({ activeVote, totalVoters, totalVotesCount, isExpire
       
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 relative z-10 gap-3">
         <div className="flex-1">
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex flex-wrap items-center gap-2 mb-1">
             <span className="bg-blue-500/20 text-blue-300 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-blue-400/30 uppercase tracking-widest">
               {activeVote.isMulti ? 'Multi Options (Banyak Pilihan)' : 'Single Option (Satu Pilihan)'}
             </span>
+            {activeVote.enableNominal && (
+              <span className="bg-amber-500/20 text-amber-300 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-amber-400/30 uppercase tracking-widest">
+                <i className="fa-solid fa-hand-holding-dollar mr-1"></i> Mode Sumbangan / Nominal
+              </span>
+            )}
             {isExpired ? (
               <span className="bg-red-500/20 text-red-300 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-red-400/30 uppercase tracking-widest">
                 Pengisian Ditutup
@@ -241,11 +315,13 @@ const AdminLivePanel = ({
   toggleIsMulti, 
   toggleAllowMultiple, 
   toggleAllowUpdate, 
+  toggleEnableNominal,
   onOpenDeadlineModal,
   onResetVotes
 }) => {
   const isAllowMultiple = activeVote.allowMultipleSubmissions || activeVote.allowMultiple;
   const isAllowUpdate = activeVote.allowUpdate;
+  const isEnableNominal = Boolean(activeVote.enableNominal);
 
   return (
     <div className="bg-slate-900 text-white p-5 rounded-3xl shadow-xl border border-slate-800 space-y-4">
@@ -279,7 +355,7 @@ const AdminLivePanel = ({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {/* TOGGLE 1: MULTI OPSI */}
         <button 
           type="button"
@@ -352,6 +428,29 @@ const AdminLivePanel = ({
                 : isAllowUpdate 
                   ? 'Aktif (Pilihan lama ditimpa)' 
                   : 'Mati (Terkunci Permanen)'}
+            </div>
+          </div>
+        </button>
+
+        {/* TOGGLE 4: MODE SUMBANGAN / NOMINAL */}
+        <button 
+          type="button"
+          onClick={toggleEnableNominal}
+          className={`p-3.5 rounded-2xl border transition-all text-left flex items-start gap-3 cursor-pointer ${
+            isEnableNominal 
+              ? 'bg-purple-600/20 border-purple-500/50 text-purple-200' 
+              : 'bg-slate-800/50 border-slate-700 text-slate-400 hover:border-slate-600'
+          }`}
+        >
+          <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-black text-sm ${
+            isEnableNominal ? 'bg-purple-500 text-white' : 'bg-slate-700 text-slate-400'
+          }`}>
+            <i className="fa-solid fa-hand-holding-dollar"></i>
+          </div>
+          <div>
+            <div className="font-black text-xs uppercase text-white">Mode Sumbangan</div>
+            <div className="text-[10px] opacity-75 mt-0.5">
+              {isEnableNominal ? 'Aktif (Input Nominal Rp & Status)' : 'Opsional (Tampil sebagai ekstra)'}
             </div>
           </div>
         </button>
@@ -659,7 +758,22 @@ const AuditLogTab = ({ votesArray, isAdminLogged, onDeleteVote }) => {
                   {opt}
                 </span>
               ))}
+              {Number(voteData.nominal) > 0 && (
+                <span className="bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-black px-2 py-0.5 rounded-md shadow-2xs">
+                  <i className="fa-solid fa-coins mr-1"></i>{formatRupiah(voteData.nominal)}
+                </span>
+              )}
+              {voteData.paymentStatus && voteData.paymentStatus !== 'Tercatat' && (
+                <span className="bg-purple-50 border border-purple-200 text-purple-700 text-[10px] font-bold px-2 py-0.5 rounded-md shadow-2xs">
+                  {voteData.paymentStatus}
+                </span>
+              )}
             </div>
+            {voteData.note && (
+              <div className="mt-2 text-[10px] text-slate-500 font-medium bg-white/80 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                <i className="fa-solid fa-note-sticky text-slate-400 mr-1"></i> {voteData.note}
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -878,7 +992,641 @@ const CrossTabMatrixTab = ({ optionsList, votesArray, voters }) => {
 };
 
 // ============================================================================
-// KOMPONEN SUB-UI: FORM INPUT SUARA (CHECKBOX / RADIO)
+// KOMPONEN MODAL: EDIT / INPUT REKAP SUMBANGAN & NOMINAL (ADMIN)
+// ============================================================================
+
+const RekapEditModal = ({ isOpen, onClose, sdmName, existingData, optionsList, isMulti, onSave, isSyncing }) => {
+  const [selectedOpts, setSelectedOpts] = useState([]);
+  const [nominal, setNominal] = useState('');
+  const [paymentStatus, setPaymentStatus] = useState('Lunas / Sudah Setor');
+  const [note, setNote] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      if (existingData && existingData.entries && existingData.entries.length > 0) {
+        const latest = existingData.entries[existingData.entries.length - 1];
+        setSelectedOpts(latest.options || (optionsList.length > 0 ? [optionsList[0]] : []));
+        setNominal(existingData.totalNominal > 0 ? String(existingData.totalNominal) : '');
+        setPaymentStatus(latest.paymentStatus || 'Lunas / Sudah Setor');
+        setNote(latest.note || '');
+      } else {
+        setSelectedOpts(optionsList.length > 0 ? [optionsList[0]] : []);
+        setNominal('');
+        setPaymentStatus('Lunas / Sudah Setor');
+        setNote('');
+      }
+    }
+  }, [isOpen, existingData, optionsList]);
+
+  if (!isOpen) return null;
+
+  const handleToggleOpt = (opt) => {
+    if (!isMulti) {
+      setSelectedOpts([opt]);
+      return;
+    }
+    if (selectedOpts.includes(opt)) {
+      setSelectedOpts(selectedOpts.filter(o => o !== opt));
+    } else {
+      setSelectedOpts([...selectedOpts, opt]);
+    }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (selectedOpts.length === 0) return;
+    onSave({
+      name: sdmName,
+      options: selectedOpts,
+      nominal: Number(nominal) || 0,
+      paymentStatus,
+      note: note.trim()
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+      <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+          <div>
+            <h4 className="font-black text-midnight text-sm uppercase flex items-center gap-2">
+              <i className="fa-solid fa-hand-holding-dollar text-emerald-600"></i> Input / Update Data Rekap
+            </h4>
+            <p className="text-xs font-bold text-blue-600 mt-0.5">{sdmName}</p>
+          </div>
+          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600 p-1">
+            <i className="fa-solid fa-xmark text-base"></i>
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="block text-[10px] font-black text-slate-500 uppercase">1. Kategori / Pilihan Opsi</label>
+            <div className="flex flex-wrap gap-1.5">
+              {optionsList.map(opt => {
+                const active = selectedOpts.includes(opt);
+                return (
+                  <button
+                    type="button"
+                    key={opt}
+                    onClick={() => handleToggleOpt(opt)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-[10px] font-black text-slate-500 uppercase">2. Nominal Sumbangan / Nilai (Rp)</label>
+            <input
+              type="number"
+              min="0"
+              placeholder="Contoh: 50000"
+              value={nominal}
+              onChange={(e) => setNominal(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-black text-midnight outline-none focus:border-emerald-500"
+            />
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {[10000, 20000, 50000, 100000, 200000].map(preset => (
+                <button
+                  type="button"
+                  key={preset}
+                  onClick={() => setNominal(String(preset))}
+                  className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-black px-2 py-1 rounded-lg cursor-pointer"
+                >
+                  {formatRupiah(preset)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-[10px] font-black text-slate-500 uppercase">3. Status Setoran / Kehadiran</label>
+            <select
+              value={paymentStatus}
+              onChange={(e) => setPaymentStatus(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-midnight outline-none focus:border-blue-500 cursor-pointer"
+            >
+              <option value="Lunas / Sudah Setor">Lunas / Sudah Setor</option>
+              <option value="Titip / Sebagian">Titip / Sebagian</option>
+              <option value="Tercatat">Tercatat (Non-Nominal)</option>
+              <option value="Belum Setor">Belum Setor</option>
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-[10px] font-black text-slate-500 uppercase">4. Keterangan / Catatan (Opsional)</label>
+            <input
+              type="text"
+              placeholder="Misal: Transfer BRI / Tunai / Paket Sembako..."
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-midnight outline-none focus:border-blue-500"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2.5 rounded-xl border border-slate-200 font-bold text-xs text-slate-600 hover:bg-slate-50 cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isSyncing || selectedOpts.length === 0}
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-black text-xs hover:bg-emerald-700 shadow-md cursor-pointer disabled:opacity-50"
+            >
+              {isSyncing ? 'Menyimpan...' : 'Simpan Data Rekap'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// KOMPONEN SUB-UI: TAB 5 - SUB-MENU REKAP & LAPORAN LENGKAP (SUMBANGAN / IURAN)
+// ============================================================================
+
+/**
+ * Tab Rekapitulasi Menyeluruh:
+ * - KPI Summary (Total Nominal Rp, Partisipasi SDM, Total Input, Belum Setor)
+ * - Rekapitulasi per Kategori / Opsi
+ * - Tabel Master Rekap Seluruh SDM (Sudah & Belum) + Inline Edit Admin
+ * - Laporan Lengkap: Cetak PDF Rekap, Export CSV Rekap, & Salin Laporan WA Rekap
+ */
+const RekapitulasiTab = ({
+  activeVote,
+  votesArray,
+  voters,
+  optionsList,
+  isAdminLogged,
+  onSaveRekapEntry,
+  onExportRekapPDF,
+  onExportRekapCSV,
+  isSyncing
+}) => {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [copiedRekapWA, setCopiedRekapWA] = useState(false);
+  const [editTarget, setEditTarget] = useState(null);
+
+  // Agregasi data per SDM (menggabungkan semua SDM target + SDM yang ada di votesArray)
+  const { recapRows, optionBreakdown, grandTotalNominal, grandTotalInput, respondedCount, unrespondedCount } = useMemo(() => {
+    const allNamesSet = new Set(voters || []);
+    votesArray.forEach(v => {
+      if (v.name) allNamesSet.add(v.name);
+    });
+    const allNames = Array.from(allNamesSet).sort((a, b) => a.localeCompare(b));
+
+    const optStats = {};
+    optionsList.forEach(o => {
+      optStats[o] = {
+        option: o,
+        sdmSet: new Set(),
+        inputCount: 0,
+        totalNominal: 0
+      };
+    });
+
+    const entriesBySdm = {};
+    votesArray.forEach(v => {
+      if (!entriesBySdm[v.name]) entriesBySdm[v.name] = [];
+      entriesBySdm[v.name].push(v);
+
+      const nom = Number(v.nominal) || 0;
+      const opts = Array.isArray(v.options) ? v.options : [];
+      // Jika satu entri memilih multiple opsi dan ada nominal, alokasikan nominal secara proporsional atau ke opsi utama pada breakdown opsi agar tidak ganda
+      const nomPerOpt = opts.length > 0 ? nom / opts.length : 0;
+
+      opts.forEach(o => {
+        if (!optStats[o]) {
+          optStats[o] = { option: o, sdmSet: new Set(), inputCount: 0, totalNominal: 0 };
+        }
+        optStats[o].sdmSet.add(v.name);
+        optStats[o].inputCount += 1;
+        optStats[o].totalNominal += nomPerOpt;
+      });
+    });
+
+    let totalNom = 0;
+    let totalInp = 0;
+    let respCount = 0;
+    let unrespCount = 0;
+
+    const rows = allNames.map((name) => {
+      const entries = entriesBySdm[name] || [];
+      const hasResponded = entries.length > 0;
+      if (hasResponded) respCount++;
+      else unrespCount++;
+
+      let sdmNominal = 0;
+      let sdmInputCount = 0;
+      const optCounter = {};
+      const notesArr = [];
+      let latestTime = null;
+      let latestStatus = hasResponded ? 'Tercatat' : 'Belum Mengisi';
+      let hasAdminOverride = false;
+
+      entries.forEach(ent => {
+        sdmNominal += Number(ent.nominal) || 0;
+        if (ent.isAdminOverride) hasAdminOverride = true;
+        if (ent.note && String(ent.note).trim() !== '') notesArr.push(String(ent.note).trim());
+        if (ent.paymentStatus) latestStatus = ent.paymentStatus;
+        if (ent.votedAt) {
+          if (!latestTime || new Date(ent.votedAt) > new Date(latestTime)) {
+            latestTime = ent.votedAt;
+          }
+        }
+        if (Array.isArray(ent.options)) {
+          ent.options.forEach(o => {
+            optCounter[o] = (optCounter[o] || 0) + 1;
+            sdmInputCount++;
+          });
+        }
+      });
+
+      totalNom += sdmNominal;
+      totalInp += sdmInputCount;
+
+      const optionsFormatted = Object.entries(optCounter).map(([optName, qty]) =>
+        qty > 1 ? `${optName} (${qty}x)` : optName
+      );
+
+      return {
+        name,
+        entries,
+        hasResponded,
+        totalInput: sdmInputCount,
+        optionsList: optionsFormatted,
+        totalNominal: sdmNominal,
+        notes: Array.from(new Set(notesArr)).join('; '),
+        paymentStatus: latestStatus,
+        lastVotedAt: latestTime,
+        hasAdminOverride
+      };
+    });
+
+    const optBreakdownArr = Object.values(optStats).map(item => ({
+      option: item.option,
+      sdmCount: item.sdmSet.size,
+      inputCount: item.inputCount,
+      totalNominal: Math.round(item.totalNominal)
+    }));
+
+    return {
+      recapRows: rows,
+      optionBreakdown: optBreakdownArr,
+      grandTotalNominal: totalNom,
+      grandTotalInput: totalInp,
+      respondedCount: respCount,
+      unrespondedCount: unrespCount
+    };
+  }, [voters, votesArray, optionsList]);
+
+  const filteredRows = useMemo(() => {
+    return recapRows.filter(r => {
+      const matchName =
+        r.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        r.notes.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        r.optionsList.some(o => o.toLowerCase().includes(searchTerm.toLowerCase()));
+
+      if (statusFilter === 'SUDAH') return matchName && r.hasResponded;
+      if (statusFilter === 'BELUM') return matchName && !r.hasResponded;
+      return matchName;
+    });
+  }, [recapRows, searchTerm, statusFilter]);
+
+  const handleCopyRekapWA = () => {
+    const text = generateWhatsAppRekapReport(
+      activeVote.title,
+      recapRows,
+      grandTotalNominal,
+      respondedCount,
+      recapRows.length
+    );
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(() => {
+        setCopiedRekapWA(true);
+        setTimeout(() => setCopiedRekapWA(false), 3000);
+      });
+    } else {
+      window.prompt("Salin laporan rekapitulasi WhatsApp berikut:", text);
+    }
+  };
+
+  const participationPct = calculatePercentage(respondedCount, recapRows.length);
+
+  return (
+    <div className="space-y-5 animate-fade-in">
+      <RekapEditModal
+        isOpen={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        sdmName={editTarget?.name || ''}
+        existingData={editTarget}
+        optionsList={optionsList}
+        isMulti={activeVote.isMulti}
+        isSyncing={isSyncing}
+        onSave={async (payload) => {
+          await onSaveRekapEntry(payload);
+          setEditTarget(null);
+        }}
+      />
+
+      {/* 1. KARTU KPI RINGKASAN REKAPITULASI */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white p-4 rounded-3xl shadow-md border border-emerald-500/40">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-100">Total Nominal</span>
+            <i className="fa-solid fa-sack-dollar text-emerald-200 text-sm"></i>
+          </div>
+          <div className="text-lg sm:text-xl font-black tracking-tight truncate">
+            {formatRupiah(grandTotalNominal)}
+          </div>
+          <div className="text-[10px] text-emerald-100/90 font-medium mt-0.5">
+            Akumulasi sumbangan / dana
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-3xl shadow-soft border border-slate-100">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Sudah Mengisi</span>
+            <i className="fa-solid fa-user-check text-blue-500 text-sm"></i>
+          </div>
+          <div className="text-xl sm:text-2xl font-black text-midnight">
+            {respondedCount} <span className="text-xs font-bold text-slate-400">/ {recapRows.length} SDM</span>
+          </div>
+          <div className="text-[10px] text-emerald-600 font-black mt-0.5">
+            Partisipasi {participationPct}%
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-3xl shadow-soft border border-slate-100">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Belum Mengisi</span>
+            <i className="fa-solid fa-user-clock text-amber-500 text-sm"></i>
+          </div>
+          <div className="text-xl sm:text-2xl font-black text-amber-600">
+            {unrespondedCount} <span className="text-xs font-bold text-slate-400">SDM</span>
+          </div>
+          <div className="text-[10px] text-slate-400 font-medium mt-0.5">
+            Menunggu konfirmasi / setor
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-3xl shadow-soft border border-slate-100">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Total Item / Input</span>
+            <i className="fa-solid fa-boxes-stacked text-indigo-500 text-sm"></i>
+          </div>
+          <div className="text-xl sm:text-2xl font-black text-midnight">
+            {grandTotalInput} <span className="text-xs font-bold text-slate-400">Pilihan</span>
+          </div>
+          <div className="text-[10px] text-slate-400 font-medium mt-0.5">
+            Dari {votesArray.length} kali entri
+          </div>
+        </div>
+      </div>
+
+      {/* 2. RINGKASAN REKAP PER KATEGORI / OPSI */}
+      <div className="bg-white rounded-3xl shadow-soft border border-slate-100 p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h4 className="font-black text-midnight text-sm uppercase tracking-wider flex items-center gap-2">
+              <i className="fa-solid fa-layer-group text-blue-600"></i> Rekapitulasi Per Kategori / Opsi
+            </h4>
+            <p className="text-xs text-slate-400 font-medium">Rincian perolehan kuantitas dan nominal berdasarkan masing-masing opsi</p>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-100 text-slate-600 uppercase text-[10px] font-black tracking-wider">
+                <th className="p-3 border-b border-slate-200 w-10 text-center">No</th>
+                <th className="p-3 border-b border-slate-200">Kategori / Opsi Pilihan</th>
+                <th className="p-3 border-b border-slate-200 text-center">Jumlah SDM</th>
+                <th className="p-3 border-b border-slate-200 text-center">Total Input</th>
+                <th className="p-3 border-b border-slate-200 text-right">Total Nominal (Rp)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {optionBreakdown.map((item, idx) => (
+                <tr key={item.option} className="hover:bg-slate-50/80">
+                  <td className="p-3 text-center font-bold text-slate-400">{idx + 1}</td>
+                  <td className="p-3 font-black text-midnight">{item.option}</td>
+                  <td className="p-3 text-center font-bold text-slate-700">{item.sdmCount} SDM</td>
+                  <td className="p-3 text-center">
+                    <span className="bg-blue-50 text-blue-700 border border-blue-200 font-black px-2 py-0.5 rounded-md text-[10px]">
+                      {item.inputCount}x
+                    </span>
+                  </td>
+                  <td className="p-3 text-right font-black text-emerald-700">
+                    {item.totalNominal > 0 ? formatRupiah(item.totalNominal) : '-'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="bg-slate-900 text-white font-black text-xs">
+                <td colSpan="2" className="p-3 uppercase tracking-wider">TOTAL REKAPITULASI OPSI</td>
+                <td className="p-3 text-center">{respondedCount} SDM</td>
+                <td className="p-3 text-center">{grandTotalInput}x</td>
+                <td className="p-3 text-right text-emerald-300">{formatRupiah(grandTotalNominal)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+
+      {/* 3. TABEL MASTER REKAP SELURUH SDM & EKSPOR LAPORAN */}
+      <div className="bg-white rounded-3xl shadow-soft border border-slate-100 p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <h4 className="font-black text-midnight text-base uppercase tracking-wider flex items-center gap-2">
+              <i className="fa-solid fa-file-invoice-dollar text-emerald-600"></i> Buku Rekapitulasi Sumbangan & Pendataan SDM
+            </h4>
+            <p className="text-xs text-slate-400 font-medium">Rekap menyeluruh seluruh personel (Sudah & Belum mengisi) lengkap dengan laporan</p>
+          </div>
+
+          {/* TOMBOL LAPORAN LENGKAP (WA, CSV, PDF RESMI) */}
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+            <button
+              type="button"
+              onClick={handleCopyRekapWA}
+              className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+            >
+              <i className={`fa-solid ${copiedRekapWA ? 'fa-check' : 'fa-whatsapp'}`}></i>
+              {copiedRekapWA ? 'Laporan WA Tersalin!' : 'Salin Laporan WA'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onExportRekapCSV(recapRows, grandTotalNominal)}
+              className="flex-1 sm:flex-none bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-black px-3.5 py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+            >
+              <i className="fa-solid fa-file-csv"></i> CSV Rekap
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onExportRekapPDF(recapRows, optionBreakdown, grandTotalNominal, grandTotalInput, respondedCount, unrespondedCount)}
+              className="flex-1 sm:flex-none bg-red-600 hover:bg-red-700 text-white text-xs font-black px-4 py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <i className="fa-solid fa-file-pdf"></i> Cetak Laporan PDF
+            </button>
+          </div>
+        </div>
+
+        {/* FILTER & PENCARIAN */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="relative sm:col-span-2">
+            <i className="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+            <input
+              type="text"
+              placeholder="Cari nama SDM, kategori opsi, atau catatan..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs font-bold text-midnight outline-none focus:border-blue-400"
+            />
+          </div>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-midnight outline-none focus:border-blue-400 cursor-pointer"
+          >
+            <option value="ALL">Semua Status ({recapRows.length} SDM)</option>
+            <option value="SUDAH">Sudah Mengisi / Setor ({respondedCount} SDM)</option>
+            <option value="BELUM">Belum Mengisi / Setor ({unrespondedCount} SDM)</option>
+          </select>
+        </div>
+
+        {/* TABEL REKAPITULASI DETAIL */}
+        <div className="overflow-x-auto border border-slate-200 rounded-2xl shadow-2xs">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-900 text-white uppercase text-[10px] tracking-wider font-black">
+                <th className="p-3 border-b border-slate-800 text-center w-10">No</th>
+                <th className="p-3 border-b border-slate-800 min-w-[170px]">Nama SDM</th>
+                <th className="p-3 border-b border-slate-800 min-w-[140px]">Kategori / Pilihan</th>
+                <th className="p-3 border-b border-slate-800 text-right min-w-[120px]">Nominal (Rp)</th>
+                <th className="p-3 border-b border-slate-800 text-center min-w-[120px]">Status</th>
+                <th className="p-3 border-b border-slate-800 min-w-[150px]">Keterangan / Catatan</th>
+                {isAdminLogged && (
+                  <th className="p-3 border-b border-slate-800 text-center w-24">Aksi</th>
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredRows.length === 0 ? (
+                <tr>
+                  <td colSpan={isAdminLogged ? 7 : 6} className="p-8 text-center text-slate-400 font-bold">
+                    Tidak ada data SDM yang cocok dengan pencarian.
+                  </td>
+                </tr>
+              ) : (
+                filteredRows.map((row, idx) => (
+                  <tr
+                    key={row.name}
+                    className={`transition-colors ${
+                      row.hasResponded
+                        ? idx % 2 === 0 ? 'bg-white hover:bg-blue-50/30' : 'bg-slate-50/40 hover:bg-blue-50/30'
+                        : 'bg-amber-50/30 hover:bg-amber-50/60'
+                    }`}
+                  >
+                    <td className="p-3 text-center font-bold text-slate-400">{idx + 1}</td>
+                    <td className="p-3 font-black text-midnight">
+                      <div className="flex items-center gap-1.5">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${row.hasResponded ? 'bg-emerald-500' : 'bg-amber-400'}`}></span>
+                        <span>{row.name}</span>
+                        {row.hasAdminOverride && (
+                          <span className="bg-amber-100 text-amber-800 text-[8px] font-black px-1.5 py-0.2 rounded">Admin</span>
+                        )}
+                      </div>
+                      {row.lastVotedAt && (
+                        <div className="text-[9px] text-slate-400 font-medium pl-3.5 mt-0.5">
+                          {formatIndonesianDateTime(row.lastVotedAt)}
+                        </div>
+                      )}
+                    </td>
+                    <td className="p-3">
+                      {row.optionsList.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {row.optionsList.map((o, i) => (
+                            <span key={i} className="bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold px-2 py-0.5 rounded-md">
+                              {o}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-slate-300 italic text-[11px]">-</span>
+                      )}
+                    </td>
+                    <td className="p-3 text-right font-black text-emerald-700">
+                      {row.totalNominal > 0 ? formatRupiah(row.totalNominal) : <span className="text-slate-300 font-normal">-</span>}
+                    </td>
+                    <td className="p-3 text-center">
+                      {row.hasResponded ? (
+                        <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-black px-2.5 py-1 rounded-full inline-flex items-center gap-1">
+                          <i className="fa-solid fa-check text-[9px]"></i> {row.paymentStatus}
+                        </span>
+                      ) : (
+                        <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-black px-2.5 py-1 rounded-full inline-flex items-center gap-1">
+                          <i className="fa-solid fa-clock text-[9px]"></i> Belum
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-3 text-slate-600 font-medium text-[11px]">
+                      {row.notes || <span className="text-slate-300">-</span>}
+                    </td>
+                    {isAdminLogged && (
+                      <td className="p-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setEditTarget(row)}
+                          className="bg-slate-900 hover:bg-blue-600 text-white text-[10px] font-black px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                        >
+                          <i className="fa-solid fa-pen-to-square"></i> {row.hasResponded ? 'Edit' : 'Input'}
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+            <tfoot>
+              <tr className="bg-slate-900 text-white font-black text-xs">
+                <td colSpan="3" className="p-3.5 uppercase tracking-wider">
+                  TOTAL KESELURUHAN ({respondedCount} DARI {recapRows.length} SDM)
+                </td>
+                <td className="p-3.5 text-right text-emerald-300 text-sm">
+                  {formatRupiah(grandTotalNominal)}
+                </td>
+                <td colSpan={isAdminLogged ? 3 : 2} className="p-3.5 text-right text-[10px] text-slate-300 font-bold">
+                  Total Item Terpilih: {grandTotalInput}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// KOMPONEN SUB-UI: FORM INPUT SUARA (CHECKBOX / RADIO + NOMINAL OPSIONAL)
 // ============================================================================
 
 /**
@@ -890,6 +1638,10 @@ const FormInputSection = ({
   setVoteEmp, 
   selectedOptions, 
   toggleOption, 
+  nominalInput,
+  setNominalInput,
+  noteInput,
+  setNoteInput,
   handleCastVote, 
   isSyncing, 
   voters, 
@@ -899,6 +1651,14 @@ const FormInputSection = ({
 }) => {
   const isAllowMultiple = activeVote.allowMultipleSubmissions || activeVote.allowMultiple;
   const isAllowUpdate = activeVote.allowUpdate;
+  const isEnableNominal = Boolean(activeVote.enableNominal);
+  const [showOptionalDonation, setShowOptionalDonation] = useState(isEnableNominal);
+
+  useEffect(() => {
+    if (isEnableNominal) {
+      setShowOptionalDonation(true);
+    }
+  }, [isEnableNominal]);
 
   return (
     <form onSubmit={handleCastVote} className="bg-white rounded-3xl shadow-soft border border-slate-100 p-5 sm:p-6 space-y-6 animate-fade-in">
@@ -928,7 +1688,7 @@ const FormInputSection = ({
         </div>
       ) : (
         <>
-          {/* NOTICE JIKA ADMIN OVERRIDE AKTIM */}
+          {/* NOTICE JIKA ADMIN OVERRIDE AKTIF */}
           {isExpired && isAdminLogged && (
             <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl font-medium text-xs flex items-center gap-3 shadow-2xs">
               <i className="fa-solid fa-user-shield text-amber-600 text-lg shrink-0"></i>
@@ -973,41 +1733,100 @@ const FormInputSection = ({
 
           {/* PILIHAN OPSI (HANYA JIKA SDM DIPILIH) */}
           {voteEmp && (
-            <div className="animate-slide-up bg-slate-50 p-4.5 rounded-2xl border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-black text-midnight uppercase tracking-wider flex items-center gap-2">
-                  <i className="fa-solid fa-list-check text-status-selesai"></i> 2. Tentukan Pilihan Opsi
-                </label>
-                <span className="text-[10px] font-black text-blue-600 bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200 uppercase">
-                  {activeVote.isMulti ? 'Multi Opsi (Bisa Centang Banyak)' : 'Single Opsi (Pilih Satu)'}
-                </span>
+            <>
+              <div className="animate-slide-up bg-slate-50 p-4.5 rounded-2xl border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-black text-midnight uppercase tracking-wider flex items-center gap-2">
+                    <i className="fa-solid fa-list-check text-status-selesai"></i> 2. Tentukan Pilihan Opsi
+                  </label>
+                  <span className="text-[10px] font-black text-blue-600 bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200 uppercase">
+                    {activeVote.isMulti ? 'Multi Opsi (Bisa Centang Banyak)' : 'Single Opsi (Pilih Satu)'}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {(activeVote.options || []).map(opt => {
+                    const isSelected = selectedOptions.includes(opt);
+                    return (
+                      <button 
+                        type="button" 
+                        key={opt} 
+                        onClick={() => toggleOption(opt)} 
+                        className={`w-full flex items-center justify-between p-4 rounded-xl border-2 text-sm font-black transition-all duration-200 outline-none cursor-pointer ${
+                          isSelected 
+                            ? 'bg-blue-50/80 border-status-selesai text-status-selesai shadow-md scale-[1.01]' 
+                            : 'bg-white border-slate-200/80 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>{opt}</span>
+                        <div className={`w-6 h-6 rounded-full flex items-center justify-center border-2 transition-all ${
+                          isSelected ? 'bg-status-selesai border-status-selesai text-white' : 'border-slate-300 text-transparent'
+                        }`}>
+                          <i className="fa-solid fa-check text-[10px]"></i>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="space-y-2.5">
-                {(activeVote.options || []).map(opt => {
-                  const isSelected = selectedOptions.includes(opt);
-                  return (
-                    <button 
-                      type="button" 
-                      key={opt} 
-                      onClick={() => toggleOption(opt)} 
-                      className={`w-full flex items-center justify-between p-4 rounded-xl border-2 text-sm font-black transition-all duration-200 outline-none cursor-pointer ${
-                        isSelected 
-                          ? 'bg-blue-50/80 border-status-selesai text-status-selesai shadow-md scale-[1.01]' 
-                          : 'bg-white border-slate-200/80 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
-                      }`}
+              {/* INPUT NOMINAL SUMBANGAN & CATATAN (UNTUK SUMBANGAN / IURAN / PATUNGAN) */}
+              <div className="bg-slate-50 p-4.5 rounded-2xl border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-black text-midnight uppercase tracking-wider flex items-center gap-2">
+                    <i className="fa-solid fa-hand-holding-dollar text-emerald-600"></i> 3. Nominal Sumbangan / Catatan {isEnableNominal ? '' : '(Opsional)'}
+                  </label>
+                  {!isEnableNominal && (
+                    <button
+                      type="button"
+                      onClick={() => setShowOptionalDonation(!showOptionalDonation)}
+                      className="text-[10px] font-black text-blue-600 hover:underline cursor-pointer"
                     >
-                      <span>{opt}</span>
-                      <div className={`w-6 h-6 rounded-full flex items-center justify-center border-2 transition-all ${
-                        isSelected ? 'bg-status-selesai border-status-selesai text-white' : 'border-slate-300 text-transparent'
-                      }`}>
-                        <i className="fa-solid fa-check text-[10px]"></i>
-                      </div>
+                      {showOptionalDonation ? 'Sembunyikan' : '+ Isi Nominal / Catatan'}
                     </button>
-                  );
-                })}
+                  )}
+                </div>
+
+                {(showOptionalDonation || isEnableNominal || Number(nominalInput) > 0 || noteInput) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 animate-fade-in">
+                    <div className="space-y-1.5">
+                      <label className="block text-[10px] font-black text-slate-500 uppercase">Nominal (Rp)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="Contoh: 50000"
+                        value={nominalInput}
+                        onChange={(e) => setNominalInput(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-black text-midnight outline-none focus:border-emerald-500"
+                      />
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {[10000, 20000, 50000, 100000].map(preset => (
+                          <button
+                            type="button"
+                            key={preset}
+                            onClick={() => setNominalInput(String(preset))}
+                            className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[9px] font-black px-2 py-0.5 rounded-md cursor-pointer"
+                          >
+                            {formatRupiah(preset)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-[10px] font-black text-slate-500 uppercase">Keterangan / Metode</label>
+                      <input
+                        type="text"
+                        placeholder="Misal: Transfer BRI / Tunai / Titip..."
+                        value={noteInput}
+                        onChange={(e) => setNoteInput(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-midnight outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
+            </>
           )}
 
           {/* TOMBOL SUBMIT */}
@@ -1109,6 +1928,8 @@ const VotingMenu = ({
   const [activeTab, setActiveTab] = useState(TABS.FORM_INPUT);
   const [voteEmp, setVoteEmp] = useState('');
   const [selectedOptions, setSelectedOptions] = useState([]);
+  const [nominalInput, setNominalInput] = useState('');
+  const [noteInput, setNoteInput] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
   const [toast, setToast] = useState(null);
   const [isDeadlineModalOpen, setIsDeadlineModalOpen] = useState(false);
@@ -1163,15 +1984,23 @@ const VotingMenu = ({
         const safeKey = encodeSafeKey(voteEmp);
         const existing = activeVote.votes[safeKey];
         if (existing && existing.options) {
-           setSelectedOptions(existing.options);
+          setSelectedOptions(existing.options);
+          setNominalInput(existing.nominal ? String(existing.nominal) : '');
+          setNoteInput(existing.note || '');
         } else {
-           setSelectedOptions([]);
+          setSelectedOptions([]);
+          setNominalInput('');
+          setNoteInput('');
         }
       } else {
         setSelectedOptions([]);
+        setNominalInput('');
+        setNoteInput('');
       }
     } else {
       setSelectedOptions([]);
+      setNominalInput('');
+      setNoteInput('');
     }
   }, [voteEmp, activeVote]);
 
@@ -1180,6 +2009,8 @@ const VotingMenu = ({
     setSelectedVoteId(null);
     setVoteEmp('');
     setSelectedOptions([]);
+    setNominalInput('');
+    setNoteInput('');
     
     const url = new URL(window.location);
     if (url.searchParams.has('vote')) {
@@ -1237,6 +2068,17 @@ const VotingMenu = ({
     }
   };
 
+  const toggleEnableNominal = async () => {
+    if (!db || !activeVote) return;
+    const currentVal = Boolean(activeVote.enableNominal);
+    try {
+      await db.ref(`artifacts/${APP_ID}/public/data/votings/${activeVote.id}/enableNominal`).set(!currentVal);
+      showToast(TOAST_TYPES.SUCCESS, 'Pengaturan Mode Sumbangan / Nominal diperbarui.');
+    } catch (err) {
+      showToast(TOAST_TYPES.ERROR, 'Gagal mengubah Mode Sumbangan.');
+    }
+  };
+
   // UBAH DEADLINE VIA MODAL
   const handleSaveDeadline = async (newDeadline) => {
     if (!db || !activeVote) return;
@@ -1279,6 +2121,39 @@ const VotingMenu = ({
     }
   };
 
+  // SIMPAN / UPDATE DATA REKAP LANGSUNG DARI TAB REKAP (ADMIN)
+  const handleSaveRekapEntry = async ({ name, options, nominal, paymentStatus, note }) => {
+    if (!db || !activeVote || !name) return;
+    setIsSyncing(true);
+    try {
+      const safeKey = encodeSafeKey(name);
+      const votesObj = activeVote.votes || {};
+      // Hapus entri lama milik SDM tersebut jika ada beberapa entri akumulasi agar sinkron dengan nilai edit admin
+      const oldKeys = Object.keys(votesObj).filter(k => votesObj[k]?.name === name);
+      for (const k of oldKeys) {
+        if (k !== safeKey) {
+          await db.ref(`artifacts/${APP_ID}/public/data/votings/${activeVote.id}/votes/${k}`).remove();
+        }
+      }
+
+      const payload = {
+        name,
+        options,
+        nominal: Number(nominal) || 0,
+        paymentStatus: paymentStatus || 'Lunas / Sudah Setor',
+        note: note || '',
+        votedAt: new Date().toISOString(),
+        isAdminOverride: true
+      };
+
+      await db.ref(`artifacts/${APP_ID}/public/data/votings/${activeVote.id}/votes/${safeKey}`).set(payload);
+      showToast(TOAST_TYPES.SUCCESS, `Data rekap untuk ${name} berhasil diperbarui!`, 'Rekap Tersimpan');
+    } catch (err) {
+      showToast(TOAST_TYPES.ERROR, 'Gagal menyimpan data rekap.');
+    }
+    setIsSyncing(false);
+  };
+
   // SUBMIT FORM VOTING
   const handleCastVote = async (e) => {
     e.preventDefault();
@@ -1317,9 +2192,13 @@ const VotingMenu = ({
         safeKey = encodeSafeKey(voteEmp);
       }
 
+      const parsedNominal = Number(nominalInput) || 0;
       const payload = {
         name: voteEmp,
         options: selectedOptions,
+        nominal: parsedNominal,
+        paymentStatus: parsedNominal > 0 ? 'Lunas / Sudah Setor' : 'Tercatat',
+        note: noteInput ? noteInput.trim() : '',
         votedAt: new Date().toISOString(),
         isAdminOverride: isAdminOverrideFlag
       };
@@ -1329,7 +2208,9 @@ const VotingMenu = ({
       showToast(TOAST_TYPES.SUCCESS, 'Data respon Anda telah berhasil tersimpan!', 'Berhasil Submit');
       setVoteEmp(''); 
       setSelectedOptions([]); 
-      setActiveTab(TABS.STATISTIK);
+      setNominalInput('');
+      setNoteInput('');
+      setActiveTab(activeVote.enableNominal || parsedNominal > 0 ? TABS.REKAP : TABS.STATISTIK);
       
     } catch (err) { 
       showToast(TOAST_TYPES.ERROR, 'Terjadi kesalahan sistem saat menyimpan data.');
@@ -1562,6 +2443,181 @@ const VotingMenu = ({
     printWindow.document.close();
   };
 
+  // ==========================================================================
+  // LAPORAN PDF KHUSUS REKAPITULASI LENGKAP (SUMBANGAN / IURAN / PENDATAAN)
+  // ==========================================================================
+  const handleExportRekapPDF = (recapRows, optionBreakdown, grandTotalNominal, grandTotalInput, respondedCount, unrespondedCount) => {
+    if (!activeVote) return;
+
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert("Mohon izinkan pop-up browser untuk mengekspor Laporan PDF Rekap.");
+      return;
+    }
+
+    const dateObj = new Date();
+    const tglBikin = dateObj.toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric'
+    });
+    const timeStr = dateObj.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    const footerStr = `Laporan Resmi Rekapitulasi Dicetak Otomatis pada ${tglBikin} pukul ${timeStr}`;
+
+    const optionRowsHtml = optionBreakdown.map((item, idx) => `
+      <tr>
+        <td class="text-center">${idx + 1}</td>
+        <td><strong>${item.option}</strong></td>
+        <td class="text-center">${item.sdmCount} SDM</td>
+        <td class="text-center">${item.inputCount}x</td>
+        <td class="text-right">${item.totalNominal > 0 ? formatRupiah(item.totalNominal) : '-'}</td>
+      </tr>
+    `).join('') + `
+      <tr style="font-weight: bold; background-color: #f1f5f9;">
+        <td colspan="2" class="text-center uppercase">TOTAL REKAPITULASI OPSI</td>
+        <td class="text-center">${respondedCount} SDM</td>
+        <td class="text-center">${grandTotalInput}x</td>
+        <td class="text-right">${formatRupiah(grandTotalNominal)}</td>
+      </tr>
+    `;
+
+    const sdmRowsHtml = recapRows.map((row, idx) => `
+      <tr style="${!row.hasResponded ? 'background-color: #fffbeb;' : ''}">
+        <td class="text-center">${idx + 1}</td>
+        <td><strong>${row.name}</strong></td>
+        <td>${row.optionsList.length > 0 ? row.optionsList.join(', ') : '-'}</td>
+        <td class="text-right">${row.totalNominal > 0 ? formatRupiah(row.totalNominal) : '-'}</td>
+        <td class="text-center">${row.hasResponded ? row.paymentStatus : 'Belum Mengisi'}</td>
+        <td>${row.notes || '-'}</td>
+      </tr>
+    `).join('') + `
+      <tr style="font-weight: bold; background-color: #f1f5f9;">
+        <td colspan="3" class="text-center uppercase">GRAND TOTAL (${respondedCount} DARI ${recapRows.length} SDM)</td>
+        <td class="text-right">${formatRupiah(grandTotalNominal)}</td>
+        <td colspan="2" class="text-center">Total Item: ${grandTotalInput}</td>
+      </tr>
+    `;
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html lang="id">
+      <head>
+        <meta charset="UTF-8">
+        <title>Laporan Rekapitulasi Sumbangan & Pendataan - ${activeVote.title}</title>
+        <style>
+          body { font-family: Arial, sans-serif; padding: 28px; color: #000; line-height: 1.4; font-size: 11px; }
+          .header { text-align: center; margin-bottom: 18px; border-bottom: 2px solid #000; padding-bottom: 12px; }
+          .title { font-size: 15px; font-weight: bold; letter-spacing: 0.5px; }
+          .subtitle { font-size: 17px; font-weight: bold; margin-top: 4px; text-transform: uppercase; }
+          .info-box { margin-bottom: 16px; display: table; width: 100%; }
+          .info-box div { margin-bottom: 3px; }
+          table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
+          th, td { border: 1px solid #000; padding: 5px 7px; vertical-align: top; }
+          th { font-weight: bold; text-align: center; background-color: #f1f5f9; font-size: 10px; }
+          .section-title { font-weight: bold; font-size: 12px; margin-bottom: 8px; margin-top: 16px; text-transform: uppercase; }
+          .text-center { text-align: center; }
+          .text-right { text-align: right; }
+          .uppercase { text-transform: uppercase; }
+          .signature { float: right; width: 250px; text-align: center; margin-top: 30px; page-break-inside: avoid; }
+          .footer { margin-top: 40px; font-style: italic; font-size: 9px; text-align: left; clear: both; }
+          @media print {
+            @page { size: A4; margin: 14mm; }
+            body { padding: 0; }
+            table { page-break-inside: auto; }
+            tr { page-break-inside: avoid; page-break-after: auto; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div class="title">LAPORAN REKAPITULASI DATA & SUMBANGAN</div>
+          <div class="subtitle">${activeVote.title}</div>
+        </div>
+        
+        <div class="info-box">
+          <div><strong>Tanggal Cetak Laporan:</strong> ${tglBikin}</div>
+          <div><strong>Total Target SDM:</strong> ${recapRows.length} SDM</div>
+          <div><strong>Sudah Mengisi / Setor:</strong> ${respondedCount} SDM (${calculatePercentage(respondedCount, recapRows.length)}%)</div>
+          <div><strong>Belum Mengisi / Setor:</strong> ${unrespondedCount} SDM</div>
+          <div><strong>Total Nominal Terkumpul:</strong> ${formatRupiah(grandTotalNominal)}</div>
+        </div>
+
+        <div class="section-title">1. RINGKASAN REKAPITULASI PER KATEGORI / OPSI</div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 35px;">NO</th>
+              <th>KATEGORI / OPSI PILIHAN</th>
+              <th style="width: 90px;">JUMLAH SDM</th>
+              <th style="width: 85px;">TOTAL INPUT</th>
+              <th style="width: 130px;">TOTAL NOMINAL (RP)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${optionRowsHtml}
+          </tbody>
+        </table>
+
+        <div class="section-title">2. DAFTAR RINCIAN REKAPITULASI SELURUH SDM</div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 35px;">NO</th>
+              <th style="width: 170px;">NAMA SDM</th>
+              <th>KATEGORI / PILIHAN</th>
+              <th style="width: 110px;">NOMINAL (RP)</th>
+              <th style="width: 110px;">STATUS</th>
+              <th style="width: 130px;">KETERANGAN</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sdmRowsHtml}
+          </tbody>
+        </table>
+
+        <div class="signature">
+          <p>Tapin, ${tglBikin}</p>
+          <p style="margin-bottom: 65px;"><strong>Ketua Tim PKH Tapin</strong></p>
+          <p style="text-decoration: underline; font-weight: bold;">M. ZAEN SYACHRULLAH</p>
+        </div>
+
+        <div class="footer">
+          ${footerStr}
+        </div>
+
+        <script>window.onload = function() { window.print(); };</script>
+      </body>
+      </html>
+    `;
+
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+  };
+
+  // EKSPOR CSV KHUSUS TAB REKAP (SELURUH SDM + TOTAL NOMINAL)
+  const handleExportRekapCSV = (recapRows, grandTotalNominal) => {
+    if (!activeVote) return;
+    let csv = 'No,Nama SDM,Kategori / Pilihan,Total Input,Nominal (Rp),Status,Catatan,Waktu Terakhir\n';
+    recapRows.forEach((row, idx) => {
+      const optStr = row.optionsList.length > 0 ? `"${row.optionsList.join('; ')}"` : '""';
+      const statusStr = row.hasResponded ? `"${row.paymentStatus}"` : '"Belum Mengisi"';
+      const noteStr = row.notes ? `"${row.notes.replace(/"/g, '""')}"` : '""';
+      const timeStr = row.lastVotedAt ? `"${formatIndonesianDateTime(row.lastVotedAt)}"` : '""';
+      csv += `${idx + 1},"${row.name}",${optStr},${row.totalInput},${row.totalNominal},${statusStr},${noteStr},${timeStr}\n`;
+    });
+    csv += `,"TOTAL KESELURUHAN",,,${grandTotalNominal},,,\n`;
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `Laporan_Rekap_${activeVote.title.replace(/\s+/g, '_')}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   // EKSPOR CSV DATA MENTAH
   const handleExportCSV = () => {
     if (!activeVote) return;
@@ -1767,6 +2823,7 @@ const VotingMenu = ({
           toggleIsMulti={toggleIsMulti}
           toggleAllowMultiple={toggleAllowMultiple}
           toggleAllowUpdate={toggleAllowUpdate}
+          toggleEnableNominal={toggleEnableNominal}
           onOpenDeadlineModal={() => setIsDeadlineModalOpen(true)}
           onResetVotes={handleResetVotes}
         />
@@ -1792,6 +2849,18 @@ const VotingMenu = ({
           }`}
         >
           <i className="fa-solid fa-pen-to-square"></i> FORM INPUT
+        </button>
+
+        <button 
+          type="button" 
+          onClick={() => setActiveTab(TABS.REKAP)} 
+          className={`flex-1 min-w-[100px] py-2.5 px-3 text-xs font-black rounded-xl transition-all outline-none cursor-pointer flex items-center justify-center gap-1.5 ${
+            activeTab === TABS.REKAP 
+              ? 'bg-emerald-600 text-white shadow-md' 
+              : 'text-emerald-700 bg-emerald-50/70 hover:bg-emerald-100/70'
+          }`}
+        >
+          <i className="fa-solid fa-file-invoice-dollar"></i> Rekap
         </button>
 
         <button 
@@ -1851,12 +2920,30 @@ const VotingMenu = ({
           setVoteEmp={setVoteEmp}
           selectedOptions={selectedOptions}
           toggleOption={toggleOption}
+          nominalInput={nominalInput}
+          setNominalInput={setNominalInput}
+          noteInput={noteInput}
+          setNoteInput={setNoteInput}
           handleCastVote={handleCastVote}
           isSyncing={isSyncing}
           voters={voters}
           sudahVoteNames={sudahVoteNames}
           isAdminLogged={isAdminLogged}
           isExpired={isExpired}
+        />
+      )}
+
+      {activeTab === TABS.REKAP && (
+        <RekapitulasiTab
+          activeVote={activeVote}
+          votesArray={votesArray}
+          voters={voters}
+          optionsList={optionsList}
+          isAdminLogged={isAdminLogged}
+          onSaveRekapEntry={handleSaveRekapEntry}
+          onExportRekapPDF={handleExportRekapPDF}
+          onExportRekapCSV={handleExportRekapCSV}
+          isSyncing={isSyncing}
         />
       )}
 
