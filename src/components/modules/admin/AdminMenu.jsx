@@ -162,9 +162,9 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
     return () => { refSigs.off(); refActive.off(); };
   }, [db]);
 
-  const showToast = (type) => {
-    setToast(type);
-    setTimeout(() => setToast(null), 3000);
+  const showToast = (type, message = '') => {
+    setToast({ type, message });
+    setTimeout(() => setToast(null), 3500);
   };
 
   // ================= KALKULASI DATA REKAP IURAN / SUMBANGAN / PENDATAAN =================
@@ -189,7 +189,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
     const votesArray = Object.values(votesObj);
     const voters = activeRekapVote.voters && activeRekapVote.voters.length > 0
       ? activeRekapVote.voters
-      : (employees || []).map(e => e.name);
+      : (employees || []).map(e => e.name).filter(Boolean);
     const optionsList = activeRekapVote.options || [];
 
     const allNamesSet = new Set(voters);
@@ -343,7 +343,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
   // ================= LOGIKA TUGAS (SYNC FIREBASE) =================
   const handleAddManual = async (e) => {
     e.preventDefault();
-    if (!newTask.taskName || !newTask.picId || !newTask.deadline) { showToast('error'); return; }
+    if (!newTask.taskName || !newTask.picId || !newTask.deadline) { showToast('error', 'Lengkapi semua kolom tugas'); return; }
     setIsSyncing(true);
     try {
       let addedCount = 0;
@@ -377,14 +377,14 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       }
 
       if (addedCount > 0) {
-         showToast('success'); 
+         showToast('success', 'Tugas berhasil disimpan'); 
          setNewTask({ taskName: '', picId: '', target: '', deadline: '', multiTargets: {} });
       } else { 
          alert("GAGAL: Pastikan Anda mengisi Target Angka minimal 1.");
-         showToast('error'); 
+         showToast('error', 'Target angka minimal 1'); 
       }
     } catch (err) { 
-      console.error(err); showToast('error'); 
+      console.error(err); showToast('error', 'Gagal menyimpan tugas'); 
     }
     setIsSyncing(false);
   };
@@ -436,11 +436,11 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
          }
          
          if (addedCount > 0) { 
-           await Promise.all(promises); showToast('success'); 
+           await Promise.all(promises); showToast('success', `${addedCount} tugas berhasil diunggah`); 
          } else { 
-           alert("GAGAL: File Excel kosong atau format tidak sesuai."); showToast('error'); 
+           alert("GAGAL: File Excel kosong atau format tidak sesuai."); showToast('error', 'Format file tidak sesuai'); 
          }
-       } catch (error) { showToast('error'); } 
+       } catch (error) { showToast('error', 'Gagal membaca file'); } 
        finally { setIsSyncing(false); if(fileInputRef.current) fileInputRef.current.value = ''; }
     };
     if (fileExt === 'csv') reader.readAsText(file); else reader.readAsArrayBuffer(file);
@@ -472,9 +472,9 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
            status: isDone ? 'Selesai' : 'On Progress' 
          });
       }
-      showToast('success'); 
+      showToast('success', 'Perubahan disimpan'); 
       setEditModal({ isOpen: false, type: '', data: {}, oldTaskName: '' });
-    } catch (err) { showToast('error'); }
+    } catch (err) { showToast('error', 'Gagal menyimpan'); }
     setIsSyncing(false);
   };
 
@@ -483,7 +483,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       setIsSyncing(true); 
       const promises = (tasks || []).filter(t => t.taskName === taskName).map(t => db.ref(`artifacts/${APP_ID}/public/data/tasks/${t.id}`).remove()); 
       await Promise.all(promises); 
-      showToast('success'); setIsSyncing(false); 
+      showToast('success', 'Kegiatan dihapus'); setIsSyncing(false); 
     } 
   };
   const handleResetGroupProgress = async (taskName) => { 
@@ -491,28 +491,28 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       setIsSyncing(true); 
       const promises = (tasks || []).filter(t => t.taskName === taskName).map(t => db.ref(`artifacts/${APP_ID}/public/data/tasks/${t.id}`).update({ progress: 0, status: 'On Progress' })); 
       await Promise.all(promises); 
-      showToast('success'); setIsSyncing(false); 
+      showToast('success', 'Progress direset'); setIsSyncing(false); 
     } 
   };
   const handleResetIndividualProgress = async (id) => { 
     if (window.confirm(`Reset progress pegawai ke 0?`)) { 
       setIsSyncing(true); 
       await db.ref(`artifacts/${APP_ID}/public/data/tasks/${id}`).update({ progress: 0, status: 'On Progress' }); 
-      showToast('success'); setIsSyncing(false); 
+      showToast('success', 'Progress direset'); setIsSyncing(false); 
     } 
   };
   const handleDeletePerson = async (id) => { 
     if (window.confirm(`Hapus pegawai ini dari tugas?`)) { 
       setIsSyncing(true); 
       await db.ref(`artifacts/${APP_ID}/public/data/tasks/${id}`).remove(); 
-      showToast('success'); setIsSyncing(false); 
+      showToast('success', 'Pegawai dihapus'); setIsSyncing(false); 
     } 
   };
 
   // ================= CRUD DATA SDM & UPLOAD EXCEL =================
   const handleAddEmployee = async (e) => {
     e.preventDefault();
-    if(!newEmp.name || !db) return showToast('error');
+    if(!newEmp.name || !db) return showToast('error', 'Nama SDM wajib diisi');
     setIsSyncing(true);
     try {
       const newId = Date.now().toString();
@@ -522,13 +522,13 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
         lp: newEmp.lp,
         kecamatan: newEmp.kecamatan.trim()
       });
-      showToast('success');
+      showToast('success', 'SDM ditambahkan');
       setNewEmp({ name: '', lp: 'L', kecamatan: '' });
-    } catch(err) { showToast('error'); }
+    } catch(err) { showToast('error', 'Gagal menambah SDM'); }
     setIsSyncing(false);
   };
 
-  // ALGORITMA BARU: UPLOAD EXCEL DATABASE SDM
+  // ALGORITMA UPLOAD EXCEL DATABASE SDM
   const handleExcelUploadSDM = (e) => {
     const file = e.target.files[0];
     if (!file || !db) return;
@@ -554,12 +554,11 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
            const row = excelData[i];
            if (!row || row.length === 0) continue; 
            
-           // Format Kolom: A (Nama), B (L/P), C (Kecamatan)
            const nama = String(row[0] || "").toUpperCase().trim();
            const lp = String(row[1] || "L").toUpperCase().trim();
            const kecamatan = String(row[2] || "").trim();
            
-           if (!nama) continue; // Nama wajib ada
+           if (!nama) continue;
 
            const finalLp = (lp === 'P' || lp === 'PEREMPUAN') ? 'P' : 'L';
            const newId = String(Date.now() + Math.floor(Math.random() * 10000) + i);
@@ -575,11 +574,11 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
          
          if (addedCount > 0) { 
            await Promise.all(promises); 
-           showToast('success'); 
+           showToast('success', `${addedCount} SDM diunggah`); 
          } else { 
-           alert("GAGAL: File Excel kosong atau format tidak sesuai (Isi Nama di Kolom A)."); showToast('error'); 
+           alert("GAGAL: File Excel kosong atau format tidak sesuai (Isi Nama di Kolom A)."); showToast('error', 'Format file salah'); 
          }
-       } catch (error) { console.error(error); showToast('error'); } 
+       } catch (error) { console.error(error); showToast('error', 'Gagal membaca file'); } 
        finally { setIsSyncing(false); if(sdmFileInputRef.current) sdmFileInputRef.current.value = ''; }
     };
     if (fileExt === 'csv') reader.readAsText(file); else reader.readAsArrayBuffer(file);
@@ -587,7 +586,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
 
   const handleEditEmployee = async (e) => {
     e.preventDefault();
-    if(!editEmpModal.name || !db) return showToast('error');
+    if(!editEmpModal.name || !db) return showToast('error', 'Nama wajib diisi');
     setIsSyncing(true);
     try {
       await db.ref(`artifacts/${APP_ID}/public/data/employees/${editEmpModal.id}`).update({
@@ -595,9 +594,9 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
         lp: editEmpModal.lp,
         kecamatan: editEmpModal.kecamatan.trim()
       });
-      showToast('success');
+      showToast('success', 'Data SDM diperbarui');
       setEditEmpModal({ isOpen: false, id: null, name: '', lp: 'L', kecamatan: '' });
-    } catch(err) { showToast('error'); }
+    } catch(err) { showToast('error', 'Gagal memperbarui'); }
     setIsSyncing(false);
   };
 
@@ -606,8 +605,8 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       setIsSyncing(true);
       try {
         await db.ref(`artifacts/${APP_ID}/public/data/employees/${id}`).remove();
-        showToast('success');
-      } catch(err) { showToast('error'); }
+        showToast('success', 'SDM dihapus');
+      } catch(err) { showToast('error', 'Gagal menghapus'); }
       setIsSyncing(false);
     }
   };
@@ -620,8 +619,8 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       const id = Date.now();
       await db.ref(`artifacts/${APP_ID}/public/data/settings/signatures/${id}`).set({ id, ...newSig });
       if (!activeSigId) await db.ref(`artifacts/${APP_ID}/public/data/settings/activeSignatureId`).set(id);
-      showToast('success'); setNewSig({ jabatan: '', nama: '', nip: '' });
-    } catch (err) { showToast('error'); }
+      showToast('success', 'Pejabat TTD ditambahkan'); setNewSig({ jabatan: '', nama: '', nip: '' });
+    } catch (err) { showToast('error', 'Gagal menyimpan'); }
     setIsSyncing(false);
   };
   const handleEditSignature = async (e) => {
@@ -629,8 +628,8 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
     setIsSyncing(true);
     try {
       await db.ref(`artifacts/${APP_ID}/public/data/settings/signatures/${editSigModal.id}`).update({ jabatan: editSigModal.jabatan, nama: editSigModal.nama, nip: editSigModal.nip });
-      showToast('success'); setEditSigModal({ isOpen: false, id: null, jabatan: '', nama: '', nip: '' });
-    } catch (err) { showToast('error'); }
+      showToast('success', 'Pejabat TTD diperbarui'); setEditSigModal({ isOpen: false, id: null, jabatan: '', nama: '', nip: '' });
+    } catch (err) { showToast('error', 'Gagal memperbarui'); }
     setIsSyncing(false);
   };
   const handleDeleteSignature = async (id) => {
@@ -638,11 +637,11 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       setIsSyncing(true);
       await db.ref(`artifacts/${APP_ID}/public/data/settings/signatures/${id}`).remove();
       if(activeSigId === id) await db.ref(`artifacts/${APP_ID}/public/data/settings/activeSignatureId`).remove();
-      showToast('success'); setIsSyncing(false);
+      showToast('success', 'Pejabat TTD dihapus'); setIsSyncing(false);
     }
   };
   const handleActivateSignature = async (id) => {
-    setIsSyncing(true); await db.ref(`artifacts/${APP_ID}/public/data/settings/activeSignatureId`).set(id); showToast('success'); setIsSyncing(false);
+    setIsSyncing(true); await db.ref(`artifacts/${APP_ID}/public/data/settings/activeSignatureId`).set(id); showToast('success', 'Pejabat aktif diperbarui'); setIsSyncing(false);
   };
 
   // ================= CRUD KEGIATAN ABSENSI =================
@@ -655,9 +654,9 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       await db.ref(`artifacts/${APP_ID}/public/data/attendance_events/${newId}`).set({
         id: newId, title: absEventTitle.trim(), date: absEventDate, timeLimit: absEventTimeLimit, location: absEventLocation.trim(), minRows: parseInt(absEventMinRows) || 29, createdAt: new Date().toISOString()
       });
-      showToast('success');
+      showToast('success', 'Form absensi diterbitkan');
       setAbsEventTitle(''); setAbsEventDate(''); setAbsEventTimeLimit('23:59'); setAbsEventLocation(''); setAbsEventMinRows(29);
-    } catch (error) { showToast('error'); }
+    } catch (error) { showToast('error', 'Gagal membuat form absensi'); }
     setIsSyncing(false);
   };
   const handleEditAttendanceEvent = async (e) => {
@@ -667,8 +666,8 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       await db.ref(`artifacts/${APP_ID}/public/data/attendance_events/${editAbsEventModal.id}`).update({
         title: editAbsEventModal.title.trim(), date: editAbsEventModal.date, timeLimit: editAbsEventModal.timeLimit, location: editAbsEventModal.location.trim(), minRows: parseInt(editAbsEventModal.minRows) || 29
       });
-      showToast('success'); setEditAbsEventModal({ isOpen: false, id: null, title: '', date: '', timeLimit: '', location: '', minRows: 29 });
-    } catch (err) { showToast('error'); }
+      showToast('success', 'Kegiatan absensi diperbarui'); setEditAbsEventModal({ isOpen: false, id: null, title: '', date: '', timeLimit: '', location: '', minRows: 29 });
+    } catch (err) { showToast('error', 'Gagal memperbarui'); }
     setIsSyncing(false);
   };
   const handleDeleteAttendanceEvent = async (eventId) => {
@@ -677,8 +676,8 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       try {
         await db.ref(`artifacts/${APP_ID}/public/data/attendance_events/${eventId}`).remove();
         await db.ref(`artifacts/${APP_ID}/public/data/attendance_records/${eventId}`).remove();
-        showToast('success');
-      } catch(e) { showToast('error'); }
+        showToast('success', 'Kegiatan absensi dihapus');
+      } catch(e) { showToast('error', 'Gagal menghapus'); }
       setIsSyncing(false);
     }
   };
@@ -738,7 +737,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
     doc.save(`Daftar_Hadir_${event.title.replace(/\s+/g, '_')}.pdf`);
   };
 
-  // ================= ALGORITMA REKAPITULASI KINERJA (SUDAH DI-BULLETPROOF) =================
+  // ================= ALGORITMA REKAPITULASI KINERJA =================
   const getRekapData = () => {
     let startDate = new Date(0);
     const now = new Date();
@@ -748,7 +747,6 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
     else if (rekapPeriod === '6m') startDate = new Date(now.setMonth(now.getMonth() - 6));
     else if (rekapPeriod === '1y') startDate = new Date(now.setFullYear(now.getFullYear() - 1));
 
-    // PROTEKSI UNDEFINED: Gunakan fallback (array || []) untuk setiap manipulasi data
     const validEvents = (attendanceEvents || []).filter(e => new Date(e.date) >= startDate);
     const validTasks = (tasks || []).filter(t => new Date(t.deadline || t.startDate) >= startDate);
     const validVotes = (votings || []).filter(v => new Date(v.createdAt) >= startDate);
@@ -859,7 +857,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
   const handleSaveRekapIuran = async (e) => {
     e.preventDefault();
     if (!db || !rekapEditModal.voteId || !rekapEditModal.sdmName || rekapEditModal.options.length === 0) {
-      showToast('error');
+      showToast('error', 'Pilih minimal 1 kategori/opsi');
       return;
     }
     setIsSyncing(true);
@@ -887,7 +885,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       };
 
       await db.ref(`artifacts/${APP_ID}/public/data/votings/${rekapEditModal.voteId}/votes/${safeKey}`).set(payload);
-      showToast('success');
+      showToast('success', 'Data rekap berhasil disimpan');
       setRekapEditModal({
         isOpen: false,
         voteId: null,
@@ -899,7 +897,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       });
     } catch (err) {
       console.error(err);
-      showToast('error');
+      showToast('error', 'Gagal menyimpan data rekap');
     }
     setIsSyncing(false);
   };
@@ -1112,29 +1110,57 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
     doc.save(`Laporan_Rekap_Iuran_${activeRekapVote.title.replace(/\s+/g, '_')}.pdf`);
   };
 
-  // ================= LOGIKA VOTING (DISESUAIKAN DENGAN VotingMenu.jsx) =================
+  // ================= LOGIKA VOTING & IURAN (PERBAIKAN VALIDASI & FIREBASE SAFE) =================
   const handleCreateVoting = async (e) => {
     e.preventDefault();
-    const cleanOptions = (voteOptions || []).map(o => o.trim()).filter(o => o !== '');
-    if(cleanOptions.length < 2) return showToast('error');
+    if (!db) {
+      showToast('error', 'Database belum terhubung, coba lagi');
+      return;
+    }
+
+    const cleanTitle = String(voteTitle || '').trim();
+    if (!cleanTitle) {
+      showToast('error', 'Judul agenda wajib diisi');
+      return;
+    }
+
+    const cleanOptions = (voteOptions || []).map(o => String(o || '').trim()).filter(o => o !== '');
+    const minRequiredOptions = enableNominal ? 1 : 2;
+
+    if (cleanOptions.length < minRequiredOptions) {
+      showToast(
+        'error',
+        enableNominal
+          ? 'Isi minimal 1 kategori/opsi pilihan'
+          : 'Voting biasa wajib minimal 2 opsi pilihan'
+      );
+      return;
+    }
+
     setIsSyncing(true);
     try {
       const newId = String(Date.now());
-      await db.ref(`artifacts/${APP_ID}/public/data/votings/${newId}`).set({ 
+      const cleanVoters = (employees || [])
+        .map(emp => (emp && emp.name ? String(emp.name).trim() : ''))
+        .filter(Boolean);
+
+      const payload = {
         id: newId,
-        title: voteTitle.trim(),
-        description: voteDescription.trim() || '',
-        deadline: voteDeadline || null,
+        title: cleanTitle,
+        description: String(voteDescription || '').trim(),
+        deadline: voteDeadline || '',
         options: cleanOptions,
-        isMulti: isMulti,
-        allowMultipleSubmissions: allowMultipleSubmissions,
-        allowUpdate: allowMultipleSubmissions ? false : allowUpdate,
-        enableNominal: enableNominal,
-        voters: (employees || []).map(e => e.name),
+        isMulti: Boolean(isMulti),
+        allowMultipleSubmissions: Boolean(allowMultipleSubmissions),
+        allowUpdate: allowMultipleSubmissions ? false : Boolean(allowUpdate),
+        enableNominal: Boolean(enableNominal),
+        voters: cleanVoters,
         createdAt: new Date().toISOString().split('T')[0],
-        status: 'Active' 
-      });
-      showToast('success');
+        status: 'Active'
+      };
+
+      await db.ref(`artifacts/${APP_ID}/public/data/votings/${newId}`).set(payload);
+      showToast('success', 'Agenda berhasil diterbitkan!');
       setVoteTitle('');
       setVoteDescription('');
       setVoteDeadline('');
@@ -1144,43 +1170,73 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       setAllowUpdate(true);
       setEnableNominal(false);
       setSelectedRekapVoteId(newId);
-    } catch (err) { showToast('error'); }
+    } catch (err) {
+      console.error('Error menerbitkan agenda:', err);
+      showToast('error', err?.message || 'Gagal menerbitkan agenda ke database');
+    }
     setIsSyncing(false);
   };
 
   const handleSaveEditVote = async (e) => { 
     e.preventDefault(); 
-    const cleanOptions = (editVoteModal.options || []).map(o => o.trim()).filter(o => o !== ''); 
-    if(cleanOptions.length < 2) return showToast('error'); 
+    if (!db || !editVoteModal.id) {
+      showToast('error', 'Koneksi database terputus');
+      return;
+    }
+
+    const cleanTitle = String(editVoteModal.title || '').trim();
+    if (!cleanTitle) {
+      showToast('error', 'Judul agenda wajib diisi');
+      return;
+    }
+
+    const cleanOptions = (editVoteModal.options || []).map(o => String(o || '').trim()).filter(o => o !== ''); 
+    const minRequiredOptions = editVoteModal.enableNominal ? 1 : 2;
+
+    if (cleanOptions.length < minRequiredOptions) {
+      showToast(
+        'error',
+        editVoteModal.enableNominal
+          ? 'Isi minimal 1 kategori/opsi pilihan'
+          : 'Voting biasa wajib minimal 2 opsi pilihan'
+      );
+      return;
+    }
+
     setIsSyncing(true); 
-    await db.ref(`artifacts/${APP_ID}/public/data/votings/${editVoteModal.id}`).update({
-      title: editVoteModal.title.trim(),
-      description: editVoteModal.description ? editVoteModal.description.trim() : '',
-      deadline: editVoteModal.deadline || null,
-      options: cleanOptions,
-      isMulti: editVoteModal.isMulti,
-      allowMultipleSubmissions: Boolean(editVoteModal.allowMultipleSubmissions),
-      allowUpdate: editVoteModal.allowMultipleSubmissions ? false : Boolean(editVoteModal.allowUpdate),
-      enableNominal: Boolean(editVoteModal.enableNominal)
-    }); 
-    showToast('success');
-    setEditVoteModal({
-      isOpen: false,
-      id: null,
-      title: '',
-      description: '',
-      deadline: '',
-      options: [''],
-      isMulti: false,
-      allowMultipleSubmissions: false,
-      allowUpdate: true,
-      enableNominal: false
-    });
+    try {
+      await db.ref(`artifacts/${APP_ID}/public/data/votings/${editVoteModal.id}`).update({
+        title: cleanTitle,
+        description: String(editVoteModal.description || '').trim(),
+        deadline: editVoteModal.deadline || '',
+        options: cleanOptions,
+        isMulti: Boolean(editVoteModal.isMulti),
+        allowMultipleSubmissions: Boolean(editVoteModal.allowMultipleSubmissions),
+        allowUpdate: editVoteModal.allowMultipleSubmissions ? false : Boolean(editVoteModal.allowUpdate),
+        enableNominal: Boolean(editVoteModal.enableNominal)
+      }); 
+      showToast('success', 'Agenda berhasil diperbarui');
+      setEditVoteModal({
+        isOpen: false,
+        id: null,
+        title: '',
+        description: '',
+        deadline: '',
+        options: [''],
+        isMulti: false,
+        allowMultipleSubmissions: false,
+        allowUpdate: true,
+        enableNominal: false
+      });
+    } catch (err) {
+      console.error('Error update agenda:', err);
+      showToast('error', err?.message || 'Gagal memperbarui agenda');
+    }
     setIsSyncing(false); 
   };
 
-  const handleDeleteVoting = async (voteId) => { if(window.confirm(`Hapus voting secara permanen?`)) { setIsSyncing(true); await db.ref(`artifacts/${APP_ID}/public/data/votings/${voteId}`).remove(); showToast('success'); setIsSyncing(false); } };
-  const handleResetVoting = async (voteId) => { if(window.confirm(`Hapus semua suara yang sudah masuk ke kotak ini?`)) { setIsSyncing(true); await db.ref(`artifacts/${APP_ID}/public/data/votings/${voteId}/votes`).remove(); showToast('success'); setIsSyncing(false); } };
+  const handleDeleteVoting = async (voteId) => { if(window.confirm(`Hapus voting secara permanen?`)) { setIsSyncing(true); await db.ref(`artifacts/${APP_ID}/public/data/votings/${voteId}`).remove(); showToast('success', 'Agenda dihapus'); setIsSyncing(false); } };
+  const handleResetVoting = async (voteId) => { if(window.confirm(`Hapus semua suara yang sudah masuk ke kotak ini?`)) { setIsSyncing(true); await db.ref(`artifacts/${APP_ID}/public/data/votings/${voteId}/votes`).remove(); showToast('success', 'Data suara direset'); setIsSyncing(false); } };
 
   // ================= SISTEM =================
   const handleResetAll = async () => { 
@@ -1190,7 +1246,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
       await db.ref(`artifacts/${APP_ID}/public/data/votings`).remove(); 
       await db.ref(`artifacts/${APP_ID}/public/data/attendance_events`).remove(); 
       await db.ref(`artifacts/${APP_ID}/public/data/attendance_records`).remove(); 
-      showToast('success'); setIsSyncing(false); 
+      showToast('success', 'Seluruh database dikosongkan'); setIsSyncing(false); 
     } 
   };
 
@@ -1198,10 +1254,10 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
     <div className="animate-slide-up space-y-5 pb-10 relative">
       {/* TOAST NOTIFIKASI */}
       {toast && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[9999] animate-slide-up">
-          <div className={`px-5 py-2 rounded-full shadow-lg font-black text-xs flex items-center gap-2 text-white ${toast === 'success' ? 'bg-status-selesai' : 'bg-red-500'}`}>
-            <i className={`fa-solid ${toast === 'success' ? 'fa-check-circle' : 'fa-xmark-circle'} text-lg`}></i> 
-            {toast === 'success' ? 'BERHASIL' : 'GAGAL'}
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[9999] animate-slide-up w-[90%] max-w-sm">
+          <div className={`px-4 py-2.5 rounded-2xl shadow-xl font-black text-xs flex items-center justify-center gap-2 text-white text-center ${toast.type === 'success' ? 'bg-status-selesai' : 'bg-red-500'}`}>
+            <i className={`fa-solid ${toast.type === 'success' ? 'fa-check-circle' : 'fa-xmark-circle'} text-base shrink-0`}></i> 
+            <span>{toast.message || (toast.type === 'success' ? 'BERHASIL' : 'GAGAL')}</span>
           </div>
         </div>
       )}
@@ -1579,7 +1635,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
             </div>
           )}
 
-          {/* 2. TAMPILAN REKAP KINERJA & RANKING (100% DIKUNCI & DIPERTAHANKAN) */}
+          {/* 2. TAMPILAN REKAP KINERJA & RANKING */}
           {rekapMode === 'kinerja' && (
             <div className="space-y-6 animate-fade-in">
               <div className="bg-gradient-to-br from-emerald-600 to-teal-800 rounded-3xl shadow-soft p-5 text-white relative overflow-hidden">
@@ -1794,10 +1850,12 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
                     <input type="date" className="w-full bg-white/10 border border-white/20 rounded-xl px-3 py-2.5 text-sm font-bold text-white outline-none cursor-pointer" value={voteDeadline} onChange={e => setVoteDeadline(e.target.value)} />
                  </div>
                  <div>
-                    <label className="block text-[10px] font-bold text-white/70 mb-1 uppercase">Opsi / Kategori Pilihan</label>
+                    <label className="block text-[10px] font-bold text-white/70 mb-1 uppercase">
+                      Opsi / Kategori Pilihan {enableNominal ? '(Minimal 1 Kategori untuk Sumbangan/Iuran)' : '(Minimal 2 Opsi)'}
+                    </label>
                     {(voteOptions || []).map((opt, idx) => (
                       <div key={idx} className="flex gap-2 mb-2">
-                        <input type="text" required className="flex-1 bg-white/10 border border-white/20 rounded-xl px-3 py-2 text-sm font-bold text-white outline-none placeholder:text-white/30" value={opt} onChange={e => { const newArr = [...voteOptions]; newArr[idx] = e.target.value; setVoteOptions(newArr); }} placeholder={`Opsi ${idx+1} (Misal: Ikut Menyumbang / Cash / Transfer)`} />
+                        <input type="text" required className="flex-1 bg-white/10 border border-white/20 rounded-xl px-3 py-2 text-sm font-bold text-white outline-none placeholder:text-white/30" value={opt} onChange={e => { const newArr = [...voteOptions]; newArr[idx] = e.target.value; setVoteOptions(newArr); }} placeholder={`Opsi ${idx+1} (Misal: Bisa tf atau cash)`} />
                         {(voteOptions?.length || 0) > 1 && (
                           <button type="button" onClick={() => setVoteOptions(voteOptions.filter((_, i) => i !== idx))} className="bg-red-500/20 text-red-200 border border-red-500/30 w-10 rounded-xl flex items-center justify-center outline-none cursor-pointer"><i className="fa-solid fa-trash text-xs"></i></button>
                         )}
@@ -1829,7 +1887,9 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
                    </div>
                  </div>
 
-                 <button type="submit" disabled={isSyncing} className="w-full bg-white text-blue-900 font-black py-3 rounded-xl shadow-md active:scale-95 transition-all text-sm outline-none mt-2 cursor-pointer">{isSyncing ? 'Membuat...' : 'Terbitkan Agenda'}</button>
+                 <button type="submit" disabled={isSyncing} className="w-full bg-white text-blue-900 font-black py-3 rounded-xl shadow-md active:scale-95 transition-all text-sm outline-none mt-2 cursor-pointer flex justify-center items-center gap-2">
+                   {isSyncing ? <><i className="fa-solid fa-circle-notch fa-spin"></i> Menerbitkan...</> : 'Terbitkan Agenda'}
+                 </button>
               </form>
             </div>
           </div>
@@ -2066,7 +2126,7 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
             
             <div className="p-5 space-y-6">
               
-              {/* UPLOAD EXCEL SDM BARU */}
+              {/* UPLOAD EXCEL SDM */}
               <div className="bg-gradient-to-br from-blue-900 to-indigo-900 rounded-2xl p-5 text-white relative overflow-hidden shadow-md">
                  <i className="fa-solid fa-users-viewfinder absolute -right-4 -bottom-6 text-7xl opacity-10"></i>
                  <div className="relative z-10">
@@ -2387,10 +2447,12 @@ const AdminMenu = ({ db, tasks = [], groupedTasks = [], employees = [], votings 
                    </div>
                    <div>
                       <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Batas Waktu Vote (Deadline)</label>
-                      <input type="date" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-bold text-midnight outline-none cursor-pointer" value={editVoteModal.deadline} onChange={e => setEditVoteModal({...editVoteModal, deadline: e.target.value})} />
+                      <input type="date" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-bold text-midnight outline-none cursor-pointer" value={editVoteModal.deadline || ''} onChange={e => setEditVoteModal({...editVoteModal, deadline: e.target.value})} />
                    </div>
                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Opsi Pilihan</label>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">
+                        Opsi Pilihan {editVoteModal.enableNominal ? '(Minimal 1 Kategori)' : '(Minimal 2 Opsi)'}
+                      </label>
                       {(editVoteModal.options || []).map((opt, idx) => (
                         <div key={idx} className="flex gap-2 mb-2">
                           <input required type="text" className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-midnight outline-none" value={opt} onChange={e => { const newArr = [...editVoteModal.options]; newArr[idx] = e.target.value; setEditVoteModal({...editVoteModal, options: newArr}); }} />
